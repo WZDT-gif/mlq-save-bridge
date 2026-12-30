@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MLQBR|0|BOOT|LOADING</title>
+</head>
+<body style="margin:0;background:#000;color:#eee;font-size:10px;">Midway Save Bridge</body>
+<script>
+(function () {
+    // Storage: localStorage per Steam account ID on this machine's browser profile (persists on local disk).
+    // Data value: MLQ2-... save code produced by mlq_save_code.lua (checksum-verified, short).
+    var KEY_PREFIX = "mlq_save_v1_";
+    var BAK_PREFIX = "mlq_save_v1_bak_";
+    var ACC_RE = /^[0-9]{1,20}$/;
+    var CODE_RE = /^MLQ2-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[0-8]{10}-[A-Z0-9]{4}$/;
+    var lastRaw = null;
+    var lastTitle = "MLQBR|0|BOOT|LOADING";
+
+    function emit(u, status, payload) {
+        var t = "MLQBR|" + String(u) + "|" + status + "|" + (payload === undefined || payload === null ? "" : String(payload));
+        lastTitle = t;
+        try { document.title = t; } catch (e) {}
+    }
+
+    function handleRaw(raw) {
+        if (!raw || raw === lastRaw) return;
+        lastRaw = raw;
+        var req;
+        try {
+            req = JSON.parse(decodeURIComponent(raw));
+        } catch (e) {
+            emit("0", "ERR", "bad_json");
+            return;
+        }
+        if (!req || typeof req !== "object") { emit("0", "ERR", "bad_req"); return; }
+        var u = String(req.u !== undefined ? req.u : "0");
+        var op = String(req.op || "");
+        var acc = String(req.acc || "");
+        if (!ACC_RE.test(acc)) {
+            if (op === "ping") { emit(u, "PONG", "ok"); return; }
+            emit(u, "ERR", "bad_acc");
+            return;
+        }
+        try {
+            if (op === "ping") {
+                emit(u, "PONG", "ok");
+            } else if (op === "load") {
+                var v = localStorage.getItem(KEY_PREFIX + acc);
+                if (v && !CODE_RE.test(v)) {
+                    var b = localStorage.getItem(BAK_PREFIX + acc);
+                    if (b && CODE_RE.test(b)) v = b;
+                }
+                if (v && CODE_RE.test(v)) emit(u, "DATA", v);
+                else emit(u, "DATA", "NONE");
+            } else if (op === "save") {
+                var code = String(req.code || "").toUpperCase();
+                if (!CODE_RE.test(code)) { emit(u, "ERR", "bad_code"); return; }
+                var prev = localStorage.getItem(KEY_PREFIX + acc);
+                if (prev && prev !== code) localStorage.setItem(BAK_PREFIX + acc, prev);
+                localStorage.setItem(KEY_PREFIX + acc, code);
+                var chk = localStorage.getItem(KEY_PREFIX + acc);
+                emit(u, chk === code ? "SAVED" : "ERR", chk === code ? code : "write_verify_failed");
+            } else {
+                emit(u, "ERR", "bad_op");
+            }
+        } catch (e2) {
+            emit(u, "ERR", String(e2 && e2.name ? e2.name : e2).slice(0, 40));
+        }
+    }
+
+    function poll() {
+        try {
+            var h = location.hash ? location.hash.substring(1) : "";
+            if (h) handleRaw(h);
+            else if (document.title !== lastTitle) document.title = lastTitle;
+        } catch (e) {}
+    }
+
+    window.addEventListener("hashchange", poll, false);
+    setInterval(poll, 250);
+    window.addEventListener("load", function () {
+        emit("0", "BOOT", "READY");
+        setTimeout(poll, 50);
+    });
+    setTimeout(function () { if (lastTitle.indexOf("|BOOT|") !== -1) emit("0", "BOOT", "READY"); }, 120);
+})();
+</script>
+</html>
